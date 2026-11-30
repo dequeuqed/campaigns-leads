@@ -10,6 +10,9 @@ param location string = resourceGroup().location
 @description('Owner tag value.')
 param owner string
 
+@description('Full API image reference. CI/CD overrides it with the commit SHA.')
+param apiImage string
+
 @description('PostgreSQL administrator login.')
 param postgresAdminLogin string = 'campaignsadmin'
 
@@ -63,6 +66,7 @@ module registry 'modules/container-registry.bicep' = {
     name: 'acr${project}${env}${suffix}'
     location: location
     tags: tags
+    principalId: identity.outputs.principalId
   }
 }
 
@@ -77,6 +81,41 @@ module containerAppsEnv 'modules/container-apps-env.bicep' = {
   }
 }
 
+module identity 'modules/identity.bicep' = {
+   name: 'identity' 
+   params: {                                     
+    name: 'id-${project}-${env}'           
+    location: location
+    tags: tags
+  }
+}
+
+module keyVault 'modules/key-vault.bicep' = {
+  name: 'key-vault'
+  params: {
+    name: 'kv-${project}-${env}-${suffix}'
+    location: location
+    tags: tags
+    principalId: identity.outputs.principalId
+    databaseUrl: 'postgresql://${postgresAdminLogin}:${uriComponent(postgresAdminPassword)}@${postgres.outputs.fqdn}:5432/${postgres.outputs.databaseName}?sslmode=require'
+  }
+}
+
+module api 'modules/container-app.bicep' = {
+  name: 'api'
+  params: {
+    name: 'ca-${project}-api-${env}'   
+    location: location
+    tags: tags
+    environmentId: containerAppsEnv.outputs.id
+    identityId: identity.outputs.identityId       
+    registryServer: registry.outputs.loginServer
+    image: apiImage
+    databaseUrlSecretUri: keyVault.outputs.databaseUrlSecretUri
+  }
+}
+
+output apiUrl string = 'https://${api.outputs.fqdn}'
 output registryLoginServer string = registry.outputs.loginServer
 output containerAppsEnvironmentId string = containerAppsEnv.outputs.id
 output postgresHost string = postgres.outputs.fqdn
