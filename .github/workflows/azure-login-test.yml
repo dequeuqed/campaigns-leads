@@ -4,7 +4,7 @@ on:
   workflow_dispatch:                 
   push:
     branches: [CL-30-let-git-hub-actions-sign-in-to-azure-with-oidc-no-stored-credentials]
-    
+
 permissions:
   id-token: write  
   contents: read 
@@ -15,7 +15,7 @@ jobs:
     environment: dev 
     steps:
       - name: Azure login (OIDC, без секретів)
-        uses: azure/login@v2
+        uses: azure/login@v3
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
