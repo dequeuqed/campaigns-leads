@@ -3,8 +3,8 @@ name: Azure login test (OIDC)
 on:
   workflow_dispatch:                 
   push:
-    branches: [feature/CL-30-github-oidc]
-
+    branches: [CL-30-let-git-hub-actions-sign-in-to-azure-with-oidc-no-stored-credentials]
+    
 permissions:
   id-token: write  
   contents: read 
