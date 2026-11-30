@@ -1,0 +1,25 @@
+name: Azure login test (OIDC)
+
+on:
+  workflow_dispatch:                 
+  push:
+    branches: [feature/CL-30-github-oidc]
+
+permissions:
+  id-token: write  
+  contents: read 
+
+jobs:
+  login:
+    runs-on: ubuntu-latest
+    environment: dev 
+    steps:
+      - name: Azure login (OIDC, без секретів)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Read resource group
+        run: az group show -n rg-campaigns-dev -o table
