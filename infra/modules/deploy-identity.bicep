@@ -31,7 +31,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' existing = {
 
 var roles = {
   acrPush: '8311e382-0749-4cb8-b61a-304f252e45ec'
-  contributor: 'b24988ac-6180-42a0-ab88-20f7382dd24c'
+  containerAppsContributor: '358470bc-b998-42bd-ab17-a7e34c199c0f'
   reader: 'acdd72a7-3385-48ef-bd42-f606fba81ae7'
 }
 
@@ -46,10 +46,10 @@ resource pushToAcr 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
 }
 
 resource updateApp 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(app.id, deployIdentity.id, roles.contributor)
+  name: guid(app.id, deployIdentity.id, roles.containerAppsContributor)
   scope: app                     
   properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.contributor)
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.containerAppsContributor)
     principalId: deployIdentity.properties.principalId
     principalType: 'ServicePrincipal'
   }

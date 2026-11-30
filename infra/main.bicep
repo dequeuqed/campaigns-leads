@@ -4,7 +4,6 @@ targetScope = 'resourceGroup'
 @allowed(['dev'])
 param env string = 'dev'
 
-@description('GitHub repository allowed to deploy, owner/name.')
 @description('GitHub repo as it appears in the OIDC subject claim: owner@ownerId/repo@repoId.')
 param githubRepo string = 'dequeuqed@361214441/campaigns-leads@1473109571'
 
