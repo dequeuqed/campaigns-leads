@@ -4,6 +4,10 @@ targetScope = 'resourceGroup'
 @allowed(['dev'])
 param env string = 'dev'
 
+@description('GitHub repository allowed to deploy, owner/name.')
+@description('GitHub repo as it appears in the OIDC subject claim: owner@ownerId/repo@repoId.')
+param githubRepo string = 'dequeuqed@361214441/campaigns-leads@1473109571'
+
 @description('Azure region for all resources. Defaults to the resource group region.')
 param location string = resourceGroup().location
 
@@ -21,7 +25,6 @@ param postgresAdminLogin string = 'campaignsadmin'
 param postgresAdminPassword string
 
 var project = 'campaigns'
-// Short deterministic suffix for globally unique names (ACR, Key Vault).
 var suffix = take(uniqueString(resourceGroup().id), 6)
 var tags = {
   project: project
@@ -115,8 +118,23 @@ module api 'modules/container-app.bicep' = {
   }
 }
 
+module deployIdentity 'modules/deploy-identity.bicep' = {
+  name: 'deploy-identity'
+  params: {
+    name: 'id-${project}-deploy-${env}'
+    location: location
+    tags: tags
+    githubRepo: githubRepo
+    githubEnvironment: env
+    registryName: 'acr${project}${env}${suffix}'
+    containerAppName: api.outputs.name
+  }
+}
+
 output apiUrl string = 'https://${api.outputs.fqdn}'
 output registryLoginServer string = registry.outputs.loginServer
 output containerAppsEnvironmentId string = containerAppsEnv.outputs.id
 output postgresHost string = postgres.outputs.fqdn
 output postgresDatabase string = postgres.outputs.databaseName
+output deployClientId string = deployIdentity.outputs.clientId
+output deployPrincipalId string = deployIdentity.outputs.principalId
