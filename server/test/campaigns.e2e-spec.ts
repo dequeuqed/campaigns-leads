@@ -4,6 +4,7 @@ import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { DataSource, In } from 'typeorm';
 import { AppModule } from './../src/app.module.js';
+import { configureApp } from './../src/app.setup.js';
 import { Campaign } from './../src/campaigns/campaign.entity.js';
 
 describe('POST /api/campaigns (e2e)', () => {
@@ -37,7 +38,7 @@ describe('POST /api/campaigns (e2e)', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication();
-    app.setGlobalPrefix('api');
+    configureApp(app);
     await app.init();
     dataSource = app.get(DataSource);
   });

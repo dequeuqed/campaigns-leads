@@ -1,17 +1,24 @@
-import { zodResolver } from '@hookform/resolvers/zod';
-import { useId, type ReactNode } from 'react';
-import { useForm, type FieldError } from 'react-hook-form';
-import type { Campaign } from '../api/campaigns.ts';
-import { ApiError } from '../api/http.ts';
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useId, type ReactNode } from "react";
+import { useForm, type FieldError } from "react-hook-form";
+import type { Campaign } from "../api/campaigns.ts";
+import { ApiError } from "../api/http.ts";
 import {
   campaignFormSchema,
   emptyCampaignForm,
   formFieldFor,
   type CampaignFormValues,
-} from './campaign-form.schema.ts';
-import { useCreateCampaign } from './queries.ts';
+} from "./campaign-form.schema.ts";
+import { useCreateCampaign } from "./queries.ts";
 
-const CHANNEL_SUGGESTIONS = ['tv', 'radio', 'web', 'social', 'print', 'outdoor'];
+const CHANNEL_SUGGESTIONS = [
+  "tv",
+  "radio",
+  "web",
+  "social",
+  "print",
+  "outdoor",
+];
 
 interface CampaignFormProps {
   onCreated: (campaign: Campaign) => void;
@@ -32,7 +39,7 @@ export function CampaignForm({ onCreated, onCancel }: CampaignFormProps) {
     resolver: zodResolver(campaignFormSchema),
     defaultValues: emptyCampaignForm,
     // Show a field's error once it loses focus, then update as they type.
-    mode: 'onTouched',
+    mode: "onTouched",
   });
 
   const onSubmit = handleSubmit(async (input) => {
@@ -44,16 +51,16 @@ export function CampaignForm({ onCreated, onCancel }: CampaignFormProps) {
       for (const { field, message } of fieldErrors) {
         const name = field ? formFieldFor(field) : undefined;
         if (name) {
-          setError(name, { type: 'server', message });
+          setError(name, { type: "server", message });
           matched = true;
         }
       }
       if (!matched) {
-        setError('root.server', {
-          type: 'server',
+        setError("root.server", {
+          type: "server",
           message:
             error instanceof ApiError && error.status === 400
-              ? 'The server rejected this campaign. Check the fields and try again.'
+              ? "The server rejected this campaign. Check the fields and try again."
               : "Couldn't create the campaign. Try again.",
         });
       }
@@ -65,8 +72,8 @@ export function CampaignForm({ onCreated, onCancel }: CampaignFormProps) {
     label: string,
     input: (props: {
       id: string;
-      'aria-invalid': boolean;
-      'aria-describedby'?: string;
+      "aria-invalid": boolean;
+      "aria-describedby"?: string;
     }) => ReactNode,
     hint?: string,
   ) => {
@@ -74,14 +81,14 @@ export function CampaignForm({ onCreated, onCancel }: CampaignFormProps) {
     const error: FieldError | undefined = errors[name];
     const described = [hint && `${inputId}-hint`, error && `${inputId}-error`]
       .filter(Boolean)
-      .join(' ');
+      .join(" ");
     return (
       <div className="field">
         <label htmlFor={inputId}>{label}</label>
         {input({
           id: inputId,
-          'aria-invalid': Boolean(error),
-          'aria-describedby': described || undefined,
+          "aria-invalid": Boolean(error),
+          "aria-describedby": described || undefined,
         })}
         {hint && (
           <p className="field-hint" id={`${inputId}-hint`}>
@@ -105,25 +112,25 @@ export function CampaignForm({ onCreated, onCancel }: CampaignFormProps) {
       noValidate
     >
       <div className="form-grid">
-        {field('name', 'Name', (props) => (
-          <input {...props} {...register('name')} autoComplete="off" />
+        {field("name", "Name", (props) => (
+          <input {...props} {...register("name")} autoComplete="off" />
         ))}
-        {field('supplier', 'Supplier', (props) => (
-          <input {...props} {...register('supplier')} autoComplete="off" />
+        {field("supplier", "Supplier", (props) => (
+          <input {...props} {...register("supplier")} autoComplete="off" />
         ))}
         {field(
-          'regionCode',
-          'Region',
+          "regionCode",
+          "Region",
           (props) => (
-            <input {...props} {...register('regionCode')} autoComplete="off" />
+            <input {...props} {...register("regionCode")} autoComplete="off" />
           ),
-          'Region code, e.g. UA-30',
+          "Region code, e.g. UA-30",
         )}
-        {field('channel', 'Channel', (props) => (
+        {field("channel", "Channel", (props) => (
           <>
             <input
               {...props}
-              {...register('channel')}
+              {...register("channel")}
               list={`${id}-channels`}
               autoComplete="off"
             />
@@ -134,24 +141,22 @@ export function CampaignForm({ onCreated, onCancel }: CampaignFormProps) {
             </datalist>
           </>
         ))}
-        {field('budget', 'Budget', (props) => (
-          <input {...props} {...register('budget')} inputMode="decimal" />
+        {field("budget", "Budget", (props) => (
+          <input {...props} {...register("budget")} inputMode="decimal" />
         ))}
-        {field('startDate', 'Start date', (props) => (
+        {field("startDate", "Start date", (props) => (
           <input
             {...props}
             type="date"
-            {...register('startDate', {
-              // Re-check the end date against the new start once it's been
-              // touched, so a stale "before start" error doesn't linger.
+            {...register("startDate", {
               onChange: () => {
-                if (getFieldState('endDate').isTouched) void trigger('endDate');
+                if (getFieldState("endDate").isTouched) void trigger("endDate");
               },
             })}
           />
         ))}
-        {field('endDate', 'End date', (props) => (
-          <input {...props} type="date" {...register('endDate')} />
+        {field("endDate", "End date", (props) => (
+          <input {...props} type="date" {...register("endDate")} />
         ))}
       </div>
 
@@ -170,7 +175,7 @@ export function CampaignForm({ onCreated, onCancel }: CampaignFormProps) {
           className="button button-primary"
           disabled={isSubmitting}
         >
-          {isSubmitting ? 'Creating…' : 'Create campaign'}
+          {isSubmitting ? "Creating…" : "Create campaign"}
         </button>
       </div>
     </form>

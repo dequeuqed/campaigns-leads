@@ -5,6 +5,7 @@ import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { DataSource, In, Repository } from 'typeorm';
 import { AppModule } from './../src/app.module.js';
+import { configureApp } from './../src/app.setup.js';
 import { Campaign } from './../src/campaigns/campaign.entity.js';
 
 describe('GET/PATCH /api/campaigns/:id (e2e)', () => {
@@ -44,7 +45,7 @@ describe('GET/PATCH /api/campaigns/:id (e2e)', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication();
-    app.setGlobalPrefix('api');
+    configureApp(app);
     await app.init();
     repo = app.get(DataSource).getRepository(Campaign);
   });

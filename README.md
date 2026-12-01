@@ -12,28 +12,41 @@ Practice project: an internal tool for a global sales and marketing team to run 
 Requirements: Node 22+, Docker Desktop.
 
 ```bash
-# 1. Database
-cp .env.example .env              # change DB_PORT if 5432 is taken on your machine
-docker compose up -d
-docker compose ps                 # db should be "healthy"
-
-# 2. API (http://localhost:3000/api/health)
-cd server
-cp .env.example .env              # keep the port in DATABASE_URL equal to DB_PORT
-npm install
-npm run start:dev
-
-# 3. Client (http://localhost:5173), in another terminal
-cd client
-npm install
-npm run dev                       # proxies /api to http://localhost:3000
+cp server/.env.example server/.env         # API on the host: DATABASE_URL to localhost:55432
+cp server/.env.test.example server/.env.test   # e2e tests: the separate app_test database
 ```
 
-If `GET /api/health` returns `{"status":"ok","db":"up"}`, everything is wired up.
+**Everything in Docker** (API on http://localhost:3000, client on http://localhost:5173):
 
-### Port 5432 already in use?
+```bash
+docker compose up --build --watch
+```
 
-A local Postgres (Homebrew, Postgres.app) or another container may hold 5432. Check with `lsof -nP -iTCP:5432 -sTCP:LISTEN`, then either stop it or set `DB_PORT=55432` in `.env` and use the same port in `server/.env`.
+Edits are synced into the containers and reload on their own. A change to `package.json` or the lockfile rebuilds that image, so dependencies are never stale. Stop with Ctrl+C.
+
+**Only the database in Docker**, API and client on the host (fastest, works with the debugger):
+
+```bash
+docker compose up -d db
+cd server && npm install && npm run start:dev
+cd client && npm install && npm run dev     # in another terminal; proxies /api to :3000
+```
+
+If `GET /api/health/ready` returns 200 with `"status":"ok"`, everything is wired up. `GET /api/health/live` only says the process is running and never touches the database.
+
+### Where each connection string comes from
+
+| Who connects                | Address           | Set in                                   |
+| --------------------------- | ----------------- | ---------------------------------------- |
+| `server` container          | `db:5432`         | `docker-compose.yml`, from `POSTGRES_*`  |
+| API, migrations on the host | `localhost:55432` | `server/.env`                            |
+| e2e tests                   | `localhost:55432` | `server/.env.test` (database `app_test`) |
+
+The host port is `POSTGRES_PORT` (55432 by default, so a local Postgres on 5432 doesn't get in the way). Inside the Compose network Postgres always listens on 5432.
+
+### Tests
+
+`npm run test:e2e` builds the API, applies the migrations to `app_test` and runs the e2e tests, so they never touch your `app_db` data. The database is created on the first start of a fresh volume (`docker/postgres/init`). On an older volume, create it once: `docker compose exec db createdb -U app_user app_test`.
 
 ## Scripts
 
@@ -41,6 +54,7 @@ A local Postgres (Homebrew, Postgres.app) or another container may hold 5432. Ch
 | ------ | --------------------------------- | ------------------------------- |
 | server | `npm run start:dev`               | API with watch mode             |
 | server | `npm test`                        | Unit tests (Vitest)             |
+| server | `npm run test:e2e`                | Migrate `app_test`, e2e tests   |
 | server | `npm run lint`                    | oxlint (type-aware)             |
 | server | `npm run format` / `format:check` | Prettier write / check          |
 | server | `npm run build`                   | Compile to `dist/`              |
