@@ -13,6 +13,7 @@ import type { Env } from '../config/env.schema.js';
         uuidExtension: 'pgcrypto',
         installExtensions: false,
         autoLoadEntities: true,
+        connectTimeoutMS: 2000,
         synchronize: false,
       }),
     }),

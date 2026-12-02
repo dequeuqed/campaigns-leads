@@ -62,6 +62,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
               port: 3000
             }
             initialDelaySeconds: 5
+            timeoutSeconds: 3
             periodSeconds: 5
             failureThreshold: 3
           }

@@ -29,7 +29,9 @@ describe('HealthController', () => {
     expect(pingCheck).not.toHaveBeenCalled();
   });
 
-  it('checks the database for readiness', async () => {
+  it('checks the database for readiness with a timeout', async () => {
+    const withTimeout = vi.fn();
+    pingCheck.mockReturnValue({ withTimeout });
     check.mockImplementation(async (indicators: HealthIndicatorFunction[]) => {
       await Promise.all(indicators.map((indicator) => indicator()));
       return { status: 'ok' };
@@ -37,5 +39,6 @@ describe('HealthController', () => {
 
     await expect(controller.ready()).resolves.toStrictEqual({ status: 'ok' });
     expect(pingCheck).toHaveBeenCalledExactlyOnceWith('database');
+    expect(withTimeout).toHaveBeenCalledExactlyOnceWith(1500);
   });
 });
