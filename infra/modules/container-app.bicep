@@ -25,6 +25,8 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
       registries: [ { server: registryServer, identity: identityId } ]
 
       secrets: [ { name: 'database-url', keyVaultUrl: databaseUrlSecretUri, identity: identityId } ]
+
+      activeRevisionsMode: 'Single'
     }
     template: {
       containers: [ {
@@ -32,8 +34,53 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
         image: image
         resources: { cpu: json('0.5'), memory: '1Gi' }
         env: [ { name: 'DATABASE_URL', secretRef: 'database-url' } ]
-      } ]
-      scale: { minReplicas: 0, maxReplicas: 1 }
+        probes: [
+          {
+            type: 'Startup'
+            httpGet: {
+              path: '/api/health/live'
+              port: 3000
+            }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 12
+          }
+          {
+            type: 'Liveness'
+            httpGet: {
+              path: '/api/health/live'
+              port: 3000
+            }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3
+          }
+          {
+            type: 'Readiness'
+            httpGet: {
+              path: '/api/health/ready'
+              port: 3000
+            }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 3
+          }
+        ]
+      }]
+      scale: {
+        minReplicas: 0
+        maxReplicas: 2
+        rules: [
+          {
+            name: 'http-scaling-rule'
+            http: {
+              metadata: {
+                concurrentRequests: '50'
+              }
+            }
+          }
+        ]
+      }
     }
   }
 }
