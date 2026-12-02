@@ -82,11 +82,6 @@ export class CampaignsService {
     return campaign;
   }
 
-  /**
-   * Optimistic locking: the update only applies if the stored version still
-   * equals the one the client read. TypeORM adds `version = version + 1` and
-   * `updated_at = now()` to the UPDATE.
-   */
   update(
     id: string,
     { version, ...changes }: UpdateCampaignInput,
@@ -111,10 +106,8 @@ export class CampaignsService {
         .set(changes)
         .where('id = :id AND version = :version', { id, version })
         .execute();
-      // Someone saved between our read and this write.
       if (result.affected !== 1) throw staleVersion();
 
-      // We hold the row lock until commit, so this reads our own write.
       return repo.findOneByOrFail({ id });
     });
   }

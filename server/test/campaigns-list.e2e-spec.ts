@@ -5,6 +5,7 @@ import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { DataSource, In } from 'typeorm';
 import { AppModule } from './../src/app.module.js';
+import { configureApp } from './../src/app.setup.js';
 import {
   CAMPAIGN_STATUSES,
   Campaign,
@@ -47,7 +48,7 @@ describe('GET /api/campaigns (e2e)', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication();
-    app.setGlobalPrefix('api');
+    configureApp(app);
     await app.init();
     dataSource = app.get(DataSource);
     const repo = dataSource.getRepository(Campaign);
