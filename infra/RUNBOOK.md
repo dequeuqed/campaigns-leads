@@ -11,7 +11,31 @@ ACR=acrcampaignsdevl77h2a
 FQDN=$(az containerapp show -g $RG -n $APP --query properties.configuration.ingress.fqdn -o tsv)
 ```
 
+## Deploys
+
+Every push to `dev` (a merged PR) runs `.github/workflows/deploy.yml`: CI, then build and push `campaigns-api:<short-sha>`, run migrations in the job `caj-campaigns-migrate-dev`, update the app, wait for the new revision to be healthy and smoke-test `/api/health/ready`.
+
+- Migrations fail: the app is not updated, the previous revision keeps serving. Fix forward with a new commit.
+- The new revision is not healthy or the smoke test fails: the workflow redeploys the image that was running before (step "Roll back to the previous image") and goes red. Check that it worked with step 5 below.
+- Run it by hand from GitHub: Actions → Deploy → Run workflow.
+
+## Deploy infrastructure by hand
+
+The deploy workflow owns the image tag, so Bicep takes it from `API_IMAGE`. Always pass the image that is running now, otherwise an infra deploy rolls the API back:
+
+```zsh
+read -s "PG_ADMIN_PASSWORD?PostgreSQL password: " && export PG_ADMIN_PASSWORD
+export API_IMAGE=$(az containerapp show -g $RG -n $APP --query "properties.template.containers[0].image" -o tsv)
+az bicep build --file infra/main.bicep --stdout > /dev/null
+az deployment group what-if -g $RG -f infra/main.bicep -p infra/main.dev.bicepparam
+az deployment group create -g $RG -f infra/main.bicep -p infra/main.dev.bicepparam
+```
+
+The password must be the one the server has now: a different value changes the server password and the `database-url` secret.
+
 ## Roll back a bad release
+
+The deploy workflow rolls back by itself when the new revision fails its checks. These steps are for a release that passed them but is buggy, or for a rollback the workflow could not finish.
 
 ### 1. Decide which case you are in
 
@@ -60,9 +84,8 @@ Expect `200` with `"database":{"status":"up"}`, the good image in the template, 
 
 ### 6. Afterwards
 
-1. Set `apiImage` in `infra/main.dev.bicepparam` to the image that is now running and commit it. `az containerapp update` bypasses Bicep: if the file still names the bad tag, the next Bicep deploy brings it back.
-2. Check there is no drift: `az deployment group what-if -g $RG -f infra/main.bicep -p infra/main.dev.bicepparam` shows no change to `image` (a reordered `probes` array is what-if noise).
-3. Record what happened and the rollback time in a Jira bug, and fix forward from there.
+1. Nothing to change in Bicep: infra deploys read the running image (see "Deploy infrastructure by hand"). The next push to `dev` deploys again, so revert or fix the bad commit before merging anything else.
+2. Record what happened and the rollback time in a Jira bug, and fix forward from there.
 
 ## Database unavailable
 

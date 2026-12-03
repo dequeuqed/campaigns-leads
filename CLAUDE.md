@@ -46,22 +46,23 @@
 
 ```
 read -s "PG_ADMIN_PASSWORD?Пароль PostgreSQL: " && export PG_ADMIN_PASSWORD
-az deployment group what-if -g rg-campaigns-dev -f infra/main.bicep -p infra/main.dev.bicepparam --result-format ResourceIdOnly
+export API_IMAGE=$(az containerapp show -g rg-campaigns-dev -n ca-campaigns-api-dev --query "properties.template.containers[0].image" -o tsv)
+az deployment group what-if -g rg-campaigns-dev -f infra/main.bicep -p infra/main.dev.bicepparam
 az deployment group create -g rg-campaigns-dev -f infra/main.bicep -p infra/main.dev.bicepparam
 ```
-- `.bicepparam` читає пароль через `readEnvironmentVariable('PG_ADMIN_PASSWORD')`. Пароль має бути **тим самим**, що на сервері, інакше деплой змінить пароль сервера й секрет (тоді треба перезапустити revision).
-- `apiImage` у `.bicepparam` має вказувати на поточний тег образу в ACR, інакше Bicep поверне старий образ.
+- `.bicepparam` читає пароль через `readEnvironmentVariable('PG_ADMIN_PASSWORD')`. Пароль має бути **тим самим**, що на сервері, інакше деплой змінить пароль сервера й секрет. Пароль зберігається в менеджері паролів (ротований 2026-12-02).
+- Тегом образу володіє `deploy.yml` (CL-17), тому `apiImage` береться з `API_IMAGE`: завжди передавай образ, що працює зараз, інакше деплой інфраструктури відкотить API. Без змінної деплой упаде, і це навмисно.
 
 ## Статус тікетів (Sprint 3)
 
 - ✅ CL-28 мережа й база, CL-29 Key Vault і managed identity, CL-30 OIDC для GitHub (PR #15, #16).
 - ✅ Вручну: міграція `CreateCampaigns` застосована через `az containerapp exec … --command sh` → `npm run typeorm -- migration:run`. `/api/campaigns` працює, є тестова кампанія.
-- 🔄 **CL-31 (зараз):** health probes, scaling, rollback.
-- ⏳ CL-17 пайплайн `deploy.yml` (потребує `/api/health/ready` з CL-31). Частину кроків уже пройдено руками: build `linux/amd64`, тег SHA, push в ACR, міграції.
+- ✅ CL-31 health probes, scaling, rollback (PR #17): `/api/health/live` і `/ready`, таймаути connect 2 с → ping 1.5 с → probe 3 с, rollback перевірено (43 с), `infra/RUNBOOK.md`. Тестова база `app_test`, e2e у CI, `docker compose up --watch`.
+- 🔄 **CL-17 (зараз):** `deploy.yml` (CI через `workflow_call` → build/push → міграції в job `caj-campaigns-migrate-dev` → update → smoke test → авто-rollback). Гілка `CL-17-cd-workflow-build-push-migrate-deploy`. Job і нові ролі deploy identity ще не задеплоєні.
 - ⏳ CL-33 клієнт у Static Web Apps (`VITE_API_URL`, CORS лише для origin SWA).
 - ⏳ CL-37 доступ до бази без пароля (Entra ID), CL-32 Application Insights.
 
-## CL-31: прийняті рішення
+## CL-31: прийняті рішення (виконано)
 
 - Health виносимо в окремий модуль за офіційним рецептом NestJS: `server/src/health/` з `@nestjs/terminus` (у `dependencies`, бо Dockerfile робить `npm prune --omit=dev`).
 - `GET /api/health/live`: `health.check([])`, **без бази** (щоб не було restart loop, коли база лежить).
@@ -69,7 +70,15 @@ az deployment group create -g rg-campaigns-dev -f infra/main.bicep -p infra/main
 - `AppController`/`AppService` (старий `/api/health`) видаляємо; `AppModule` лишається кореневим.
 - Тести: unit + e2e на обидва ендпоінти, зокрема «live = 200, навіть коли база недоступна».
 - Далі в `infra/modules/container-app.bicep`: probes (startup → `/api/health/live`, liveness → `/live`, readiness → `/ready`; `initialDelaySeconds` максимум 60), scale `min 0 / max 2` з HTTP concurrency rule, `activeRevisionsMode: 'Single'`, runbook rollback (повторний деплой попереднього тегу образу або активація попередньої revision).
-- Можлива пастка CL-17: оновлення застосунку може вимагати `Microsoft.ManagedIdentity/userAssignedIdentities/assign/action` на `id-campaigns-dev` (роль Managed Identity Operator).
+
+## CL-17: прийняті рішення
+
+- Міграції запускає Container Apps Job `caj-campaigns-migrate-dev` (той самий образ, identity `id-campaigns-dev`, секрет `database-url`), `replicaRetryLimit: 0`.
+- Ролі deploy identity: Container Apps Contributor покриває лише `containerApps/*`, тому для job окрема **Container Apps Jobs Contributor** (scope: job); **Managed Identity Operator** лише на `id-campaigns-dev` (оновлення app/job вимагає `assign/action`).
+- Тегом образу володіє pipeline; `apiImage` у `.bicepparam` = `readEnvironmentVariable('API_IMAGE')` (рішення проти drift).
+- Деплой на push у **`dev`** (кожен змерджений PR → dev-середовище); `main` лишається для майбутнього prod. Тікет спершу казав `main`, але `main` відстає від `dev` і в роботі не бере участі.
+- `ci.yml` reusable (`workflow_call`) + `pull_request`, **без** push-тригера (на `dev` CI запускає `deploy.yml`, інакше CI йшов би двічі); concurrency group включає `github.workflow`.
+- GitHub environment `dev`: Deployment branches = лише гілка `dev` (federated credential перевіряє environment, а не гілку, тож без цього деплоїти могла б будь-яка гілка через `workflow_dispatch`).
 
 ## Відомі пастки (вже наступали)
 
