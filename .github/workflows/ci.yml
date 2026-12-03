@@ -2,11 +2,14 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main, dev]
+  # A push to dev runs CI through deploy.yml, which deploys only if these jobs
+  # pass. No push trigger here, so CI does not run twice on every merge.
+  workflow_call:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # In a called workflow github.workflow is the caller's name ("Deploy"), so a
+  # deploy's CI never cancels, or gets cancelled by, a standalone CI run.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
