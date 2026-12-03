@@ -1,0 +1,138 @@
+name: Deploy
+
+# Branch dev deploys to the dev environment; main is kept for a future prod.
+# The GitHub environment "dev" only accepts deployments from branch dev.
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy at a time, and never cancel one halfway through (e.g. between
+# migrations and the app update). A newer run waits for the current one.
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+env:
+  RESOURCE_GROUP: rg-campaigns-dev
+  APP_NAME: ca-campaigns-api-dev
+  JOB_NAME: caj-campaigns-migrate-dev
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: ci
+    runs-on: ubuntu-latest
+    environment: dev
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Azure login (OIDC, no stored secrets)
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Image reference
+        run: |
+          echo "IMAGE=${{ vars.ACR_NAME }}.azurecr.io/campaigns-api:${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          PREVIOUS_IMAGE=$(az containerapp show -g "$RESOURCE_GROUP" -n "$APP_NAME" \
+            --query "properties.template.containers[0].image" -o tsv)
+          echo "PREVIOUS_IMAGE=$PREVIOUS_IMAGE" >> "$GITHUB_ENV"
+          echo "Running now: $PREVIOUS_IMAGE"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to ACR
+        run: az acr login --name "${{ vars.ACR_NAME }}"
+
+      - name: Build and push the API image
+        uses: docker/build-push-action@v6
+        with:
+          context: server
+          target: prod
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.IMAGE }}
+          provenance: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Before the new code gets traffic. The old revision keeps serving while
+      # this runs, so migrations must stay compatible with the code before them.
+      - name: Run database migrations
+        run: |
+          az containerapp job update -g "$RESOURCE_GROUP" -n "$JOB_NAME" --image "$IMAGE" -o none
+          EXECUTION=$(az containerapp job start -g "$RESOURCE_GROUP" -n "$JOB_NAME" --query name -o tsv)
+          echo "Execution: $EXECUTION"
+          for _ in $(seq 1 60); do
+            STATUS=$(az containerapp job execution show -g "$RESOURCE_GROUP" -n "$JOB_NAME" \
+              --job-execution-name "$EXECUTION" --query properties.status -o tsv)
+            echo "Migrations: $STATUS"
+            case "$STATUS" in
+              Succeeded) exit 0 ;;
+              Failed|Stopped|Degraded)
+                echo "::error::Migrations $STATUS. The app was not updated; the previous revision keeps serving. Logs: job $JOB_NAME, execution $EXECUTION."
+                exit 1 ;;
+            esac
+            sleep 10
+          done
+          echo "::error::Migrations did not finish in 10 minutes."
+          exit 1
+
+      - name: Deploy the new revision
+        run: |
+          REVISION=$(az containerapp update -g "$RESOURCE_GROUP" -n "$APP_NAME" --image "$IMAGE" \
+            --query properties.latestRevisionName -o tsv)
+          echo "REVISION=$REVISION" >> "$GITHUB_ENV"
+          echo "New revision: $REVISION"
+
+      # Single revision mode: the previous revision serves until this one passes
+      # its readiness probe.
+      - name: Wait for the new revision
+        run: |
+          for _ in $(seq 1 30); do
+            HEALTH=$(az containerapp revision show -g "$RESOURCE_GROUP" -n "$APP_NAME" \
+              --revision "$REVISION" --query properties.healthState -o tsv)
+            echo "$REVISION: $HEALTH"
+            [ "$HEALTH" = "Healthy" ] && exit 0
+            sleep 10
+          done
+          echo "::error::$REVISION was not healthy after 5 minutes."
+          exit 1
+
+      - name: Smoke test
+        run: |
+          FQDN=$(az containerapp show -g "$RESOURCE_GROUP" -n "$APP_NAME" \
+            --query properties.configuration.ingress.fqdn -o tsv)
+          # Up to ~40 s on a cold start with minReplicas 0.
+          curl --fail --silent --show-error --max-time 60 \
+            --retry 5 --retry-delay 10 --retry-all-errors \
+            "https://$FQDN/api/health/ready"
+          echo
+          READY=$(az containerapp show -g "$RESOURCE_GROUP" -n "$APP_NAME" \
+            --query properties.latestReadyRevisionName -o tsv)
+          if [ "$READY" != "$REVISION" ]; then
+            echo "::error::Traffic is on $READY, expected $REVISION."
+            exit 1
+          fi
+          echo "Live: $REVISION ($IMAGE)"
+
+      # Without this the app template would keep pointing at the failed image,
+      # and the next change to the app would bring it back.
+      - name: Roll back to the previous image
+        if: failure() && env.REVISION != ''
+        run: |
+          echo "::warning::Rolling back to $PREVIOUS_IMAGE"
+          az containerapp update -g "$RESOURCE_GROUP" -n "$APP_NAME" --image "$PREVIOUS_IMAGE" \
+            --query properties.latestRevisionName -o tsv

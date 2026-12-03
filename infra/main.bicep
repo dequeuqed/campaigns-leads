@@ -13,7 +13,7 @@ param location string = resourceGroup().location
 @description('Owner tag value.')
 param owner string
 
-@description('Full API image reference. CI/CD overrides it with the commit SHA.')
+@description('Full API image reference, tagged with a commit SHA. The deploy workflow sets it on the app and the migrations job; infra deploys pass the image that is running.')
 param apiImage string
 
 @description('PostgreSQL administrator login.')
@@ -117,6 +117,20 @@ module api 'modules/container-app.bicep' = {
   }
 }
 
+module migrationsJob 'modules/migrations-job.bicep' = {
+  name: 'migrations-job'
+  params: {
+    name: 'caj-${project}-migrate-${env}'
+    location: location
+    tags: tags
+    environmentId: containerAppsEnv.outputs.id
+    identityId: identity.outputs.identityId
+    registryServer: registry.outputs.loginServer
+    image: apiImage
+    databaseUrlSecretUri: keyVault.outputs.databaseUrlSecretUri
+  }
+}
+
 module deployIdentity 'modules/deploy-identity.bicep' = {
   name: 'deploy-identity'
   params: {
@@ -127,6 +141,8 @@ module deployIdentity 'modules/deploy-identity.bicep' = {
     githubEnvironment: env
     registryName: 'acr${project}${env}${suffix}'
     containerAppName: api.outputs.name
+    migrationsJobName: migrationsJob.outputs.name
+    appIdentityName: 'id-${project}-${env}'
   }
 }
 
@@ -135,5 +151,6 @@ output registryLoginServer string = registry.outputs.loginServer
 output containerAppsEnvironmentId string = containerAppsEnv.outputs.id
 output postgresHost string = postgres.outputs.fqdn
 output postgresDatabase string = postgres.outputs.databaseName
+output migrationsJobName string = migrationsJob.outputs.name
 output deployClientId string = deployIdentity.outputs.clientId
 output deployPrincipalId string = deployIdentity.outputs.principalId

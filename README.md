@@ -68,7 +68,7 @@ The host port is `POSTGRES_PORT` (55432 by default, so a local Postgres on 5432 
 - Branch from `dev`: `feature/CL-12-short-name`, `fix/CL-34-...`, `chore/CL-56-...`.
 - Commits and PR titles start with the Jira key: `CL-12: add lead import endpoint`.
 - Open a PR into `dev` using the template. CI (lint, tests, build) must be green and the PR reviewed before merge.
-- Squash merge, then delete the branch. Releases go `dev` → `main` by PR.
+- Squash merge, then delete the branch. Every merge into `dev` is deployed to the Azure dev environment (`.github/workflows/deploy.yml`); `main` is kept for a future production environment.
 - Never commit `.env` files or secrets. If a secret leaks, rotate it immediately.
 
 ## Azure resources
