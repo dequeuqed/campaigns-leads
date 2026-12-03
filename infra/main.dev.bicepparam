@@ -4,4 +4,6 @@ param env = 'dev'
 param owner = 'ivan'
 
 param postgresAdminPassword = readEnvironmentVariable('PG_ADMIN_PASSWORD')
-param apiImage = 'acrcampaignsdevl77h2a.azurecr.io/campaigns-api:06c0f8e'
+// The deploy workflow owns the image tag. Pass the image that is running now
+// (see infra/RUNBOOK.md), so an infra deploy never rolls the API back.
+param apiImage = readEnvironmentVariable('API_IMAGE')
