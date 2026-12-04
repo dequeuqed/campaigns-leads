@@ -19,6 +19,12 @@ param apiImage string
 @description('PostgreSQL administrator login.')
 param postgresAdminLogin string = 'campaignsadmin'
 
+@description('Receives alert and budget emails. Read from ALERT_EMAIL at deploy time, never committed.')
+param alertEmail string
+
+@description('Monthly subscription budget in the billing currency.')
+param monthlyBudget int
+
 @secure()
 @description('PostgreSQL administrator password. Passed at deploy time, never committed.')
 param postgresAdminPassword string
@@ -114,6 +120,8 @@ module api 'modules/container-app.bicep' = {
     registryServer: registry.outputs.loginServer
     image: apiImage
     databaseUrlSecretUri: keyVault.outputs.databaseUrlSecretUri
+    appInsightsConnectionString: appInsights.outputs.connectionString
+    identityClientId: identity.outputs.clientId
   }
 }
 
@@ -128,6 +136,39 @@ module migrationsJob 'modules/migrations-job.bicep' = {
     registryServer: registry.outputs.loginServer
     image: apiImage
     databaseUrlSecretUri: keyVault.outputs.databaseUrlSecretUri
+  }
+}
+
+module alerts 'modules/alerts.bicep' = {
+  name: 'alerts'
+  params: {
+    location: location
+    tags: tags
+    env: env
+    alertEmail: alertEmail
+    appInsightsId: appInsights.outputs.id
+    containerAppId: api.outputs.id
+  }
+}
+
+module budget 'modules/budget.bicep' = {
+  name: 'budget'
+  scope: subscription()
+  params: {
+    name: 'budget-${project}-${env}'
+    amount: monthlyBudget
+    contactEmail: alertEmail
+  }
+}
+
+module appInsights 'modules/app-insights.bicep' = {
+  name: 'app-insights'
+  params: {
+    name: 'appi-${project}-${env}'
+    location: location
+    tags: tags
+    workspaceId: logs.outputs.id
+    publisherPrincipalId: identity.outputs.principalId
   }
 }
 

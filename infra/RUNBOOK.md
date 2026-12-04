@@ -24,14 +24,58 @@ Every push to `dev` (a merged PR) runs `.github/workflows/deploy.yml`: CI, then 
 The deploy workflow owns the image tag, so Bicep takes it from `API_IMAGE`. Always pass the image that is running now, otherwise an infra deploy rolls the API back:
 
 ```zsh
-read -s "PG_ADMIN_PASSWORD?PostgreSQL password: " && export PG_ADMIN_PASSWORD
+# The password the API uses now, read from the database-url secret without printing it.
+export PG_ADMIN_PASSWORD=$(az keyvault secret show --vault-name kv-campaigns-dev-l77h2a --name database-url --query value -o tsv | python3 -c 'import sys, urllib.parse as u; print(u.unquote(u.urlsplit(sys.stdin.read().strip()).password or ""), end="")')
 export API_IMAGE=$(az containerapp show -g $RG -n $APP --query "properties.template.containers[0].image" -o tsv)
+read "ALERT_EMAIL?Email for alerts and the budget: " && export ALERT_EMAIL
 az bicep build --file infra/main.bicep --stdout > /dev/null
 az deployment group what-if -g $RG -f infra/main.bicep -p infra/main.dev.bicepparam
 az deployment group create -g $RG -f infra/main.bicep -p infra/main.dev.bicepparam
 ```
 
-The password must be the one the server has now: a different value changes the server password and the `database-url` secret.
+The password must be the one the server has now: a different value changes the server password and the `database-url` secret. What-if cannot catch this, because Azure does not return the current value of secure parameters. Reading it from Key Vault needs read access to the vault's secrets; otherwise take it from the password manager.
+
+`ALERT_EMAIL` is not committed because the repo is public. Use the address the budget `budget-campaigns-dev` already sends to.
+
+## Monitoring
+
+Telemetry goes to Application Insights `appi-campaigns-dev`, which stores it in `log-campaigns-dev`. Only Entra ID tokens may send (`DisableLocalAuth`): the API sends as `id-campaigns-dev` (role Monitoring Metrics Publisher). It starts in `src/instrumentation.ts` (`node --import`) only when `APPLICATIONINSIGHTS_CONNECTION_STRING` and `AZURE_CLIENT_ID` are set.
+
+- Find one request: take `x-correlation-id` from the response (or `correlationId` from a log line) and search it as the operation ID in Application Insights → Transaction search.
+- Saved queries: `infra/queries/*.kql`, run in Application Insights → Logs.
+- Probes (`/api/health/*`) are not recorded. Query strings are replaced with `REDACTED`.
+
+Alerts, both to the action group `ag-campaigns-dev` (email):
+
+| Alert | Fires on | Notes |
+|---|---|---|
+| `alert-api-5xx-dev` | more than 5 requests with 5xx in 5 minutes, from Application Insights | Sees errors the API recorded. Email 5–10 minutes after the errors |
+| `alert-ingress-5xx-dev` | more than 5 responses with 5xx in 5 minutes at the Container Apps ingress | Also fires when the API is down and records nothing |
+
+A failing API usually sends both emails.
+
+### Turn telemetry off
+
+If telemetry ever causes trouble, turn it off without a new image (this creates a new revision):
+
+```zsh
+az containerapp update -g $RG -n $APP --set-env-vars OTEL_SDK_DISABLED=true
+```
+
+The next infra deploy removes the variable again, because Bicep does not set it.
+
+### Test the alerts
+
+`GET /api/debug/error` throws an unhandled error. It exists only while `DEBUG_ERROR_ROUTE=true`, so turn it on just for the test:
+
+```zsh
+az containerapp update -g $RG -n $APP --set-env-vars DEBUG_ERROR_ROUTE=true
+for i in $(seq 1 8); do curl -s -o /dev/null -w '%{http_code}\n' "https://$FQDN/api/debug/error"; done
+az containerapp update -g $RG -n $APP --remove-env-vars DEBUG_ERROR_ROUTE
+curl -s -o /dev/null -w '%{http_code}\n' "https://$FQDN/api/debug/error"   # expect 404
+```
+
+Both alert emails arrive within about 10 minutes, and "Resolved" emails follow once errors stop.
 
 ## Roll back a bad release
 

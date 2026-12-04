@@ -6,6 +6,8 @@ param identityId string
 param registryServer string       
 param image string                
 param databaseUrlSecretUri string 
+param appInsightsConnectionString string
+param identityClientId string
 
 resource app 'Microsoft.App/containerApps@2024-03-01' = {
   name: name
@@ -33,7 +35,13 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
         name: 'api'
         image: image
         resources: { cpu: json('0.5'), memory: '1Gi' }
-        env: [ { name: 'DATABASE_URL', secretRef: 'database-url' } ]
+        env: [
+          { name: 'DATABASE_URL', secretRef: 'database-url' }
+          { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsightsConnectionString }
+          { name: 'AZURE_CLIENT_ID', value: identityClientId }
+          { name: 'OTEL_SERVICE_NAME', value: 'campaigns-api' }
+          { name: 'APPLICATIONINSIGHTS_STATSBEAT_DISABLED', value: 'true' }
+        ]
         probes: [
           {
             type: 'Startup'
@@ -88,3 +96,4 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
 
 output name string = app.name
 output fqdn string = app.properties.configuration.ingress.fqdn
+output id string = app.id
