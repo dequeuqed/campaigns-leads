@@ -21,6 +21,23 @@
 - `.github/workflows/` — CI і тестовий workflow `azure-login-test.yml` (OIDC).
 - Гілки: від `dev`, PR у `dev`. Default-гілка для `workflow_dispatch` — перевір `gh repo view --json defaultBranchRef`.
 
+## Команди
+
+Запускати в `server/` або `client/` (кореневого `package.json` немає). CI: GitHub Actions.
+
+| Де | Lint | Format | Test | Build |
+|---|---|---|---|---|
+| `server/` | `npm run lint` (oxlint) | `npm run format:check` (Prettier) | `npm test` (Vitest); `npm run test:e2e` (build + міграції в `app_test`, потрібна база з `docker compose up -d db`) | `npm run build` |
+| `client/` | `npm run lint` (ESLint) | — | `npm test` (Vitest) | `npm run build` (`tsc -b` + Vite) |
+
+Локально все разом: `docker compose up --watch`.
+
+## Конвенції
+
+- ESM: відносні імпорти з `.js`; моки `vi.fn()`. Unit-тести поруч з кодом (`*.spec.ts`, `*.test.tsx`), e2e в `server/test/`.
+- Гілки `CL-<n>-…`, коміти й PR з префіксом `CL-<n>:`, squash merge у `dev`. Кожен merge у `dev` = деплой (`deploy.yml`).
+- Коментарі лише для неочевидного «чому».
+
 ## Azure (dev)
 
 Підписка «Azure subscription 1», resource group `rg-campaigns-dev`, регіон `swedencentral`.

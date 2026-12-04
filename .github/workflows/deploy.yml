@@ -1,138 +1,149 @@
-name: Deploy
+name: Deploy # назва workflow у вкладці Actions
 
-# Branch dev deploys to the dev environment; main is kept for a future prod.
-# The GitHub environment "dev" only accepts deployments from branch dev.
-on:
-  push:
-    branches: [dev]
-  workflow_dispatch:
+# Гілка dev деплоїться в середовище dev; main лишається для майбутнього prod.
+# GitHub environment "dev" приймає деплої лише з гілки dev.
+on: # коли запускати
+  push: # на push (merge PR - теж push)
+    branches: [dev] # лише в гілку dev
+  workflow_dispatch: # кнопка "Run workflow" для ручного запуску
 
-permissions:
-  contents: read
+permissions: # права GITHUB_TOKEN за замовчуванням для всіх job
+  contents: read # лише читати код
 
-# One deploy at a time, and never cancel one halfway through (e.g. between
-# migrations and the app update). A newer run waits for the current one.
+# Один деплой за раз і ніколи не обривати його посередині (наприклад, між
+# міграціями й оновленням застосунку). Новіший запуск чекає на поточний.
 concurrency:
-  group: deploy-dev
-  cancel-in-progress: false
+  group: deploy-dev # усі запуски Deploy в одній черзі
+  cancel-in-progress: false # не скасовувати той, що вже йде
 
-env:
-  RESOURCE_GROUP: rg-campaigns-dev
-  APP_NAME: ca-campaigns-api-dev
-  JOB_NAME: caj-campaigns-migrate-dev
+env: # змінні, доступні всім крокам як $RESOURCE_GROUP тощо
+  RESOURCE_GROUP: rg-campaigns-dev # resource group в Azure
+  APP_NAME: ca-campaigns-api-dev # Container App з API
+  JOB_NAME: caj-campaigns-migrate-dev # Container Apps Job, що запускає міграції
 
 jobs:
-  ci:
-    uses: ./.github/workflows/ci.yml
+  ci: # job 1: тести
+    uses: ./.github/workflows/ci.yml # викликати ci.yml (workflow_call) замість дублювання кроків
 
-  deploy:
-    needs: ci
-    runs-on: ubuntu-latest
-    environment: dev
-    timeout-minutes: 25
-    permissions:
-      contents: read
-      id-token: write
+  deploy: # job 2: сам деплой
+    needs: ci # стартує лише якщо job ci пройшла
+    runs-on: ubuntu-latest # чиста віртуалка GitHub
+    environment: dev # GitHub environment: його змінні (vars.*), правило "лише гілка dev", subject для OIDC
+    timeout-minutes: 25 # аварійна межа: убити job, якщо щось зависло
+    permissions: # права саме цієї job (перекривають верхні)
+      contents: read # читати код
+      id-token: write # дозволити просити OIDC JWT у GitHub (для входу в Azure)
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4 # клонувати репо (потрібна папка server/ для build)
 
-      - name: Azure login (OIDC, no stored secrets)
-        uses: azure/login@v3
+      - name: Azure login (OIDC, no stored secrets) # назва кроку в лозі
+        uses: azure/login@v3 # міняє GitHub JWT на токен Azure для id-campaigns-deploy-dev
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ vars.AZURE_CLIENT_ID }} # client ID identity id-campaigns-deploy-dev
+          tenant-id: ${{ vars.AZURE_TENANT_ID }} # твій Entra tenant
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }} # підписка, з якою працюватимуть az-команди
 
-      - name: Image reference
-        run: |
+      - name: Image reference # підготувати назви образів
+        run: | # далі багаторядковий bash-скрипт
+          # Новий образ: <acr>.azurecr.io/campaigns-api:<перші 7 символів SHA коміту>; через GITHUB_ENV стає змінною для наступних кроків
           echo "IMAGE=${{ vars.ACR_NAME }}.azurecr.io/campaigns-api:${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          # Запам'ятати образ, що працює зараз, щоб було куди відкотитись
           PREVIOUS_IMAGE=$(az containerapp show -g "$RESOURCE_GROUP" -n "$APP_NAME" \
             --query "properties.template.containers[0].image" -o tsv)
-          echo "PREVIOUS_IMAGE=$PREVIOUS_IMAGE" >> "$GITHUB_ENV"
-          echo "Running now: $PREVIOUS_IMAGE"
+          echo "PREVIOUS_IMAGE=$PREVIOUS_IMAGE" >> "$GITHUB_ENV" # передати наступним крокам
+          echo "Running now: $PREVIOUS_IMAGE" # вивести в лог
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v3 # увімкнути BuildKit (кеш, --platform)
 
-      - name: Log in to ACR
-        run: az acr login --name "${{ vars.ACR_NAME }}"
+      - name: Log in to ACR # дати Docker право пушити в реєстр
+        run: az acr login --name "${{ vars.ACR_NAME }}" # вхід Azure-токеном, без admin-пароля ACR
 
-      - name: Build and push the API image
-        uses: docker/build-push-action@v6
+      - name: Build and push the API image # зібрати й запушити образ
+        uses: docker/build-push-action@v6 # docker build + docker push
         with:
-          context: server
-          target: prod
-          platforms: linux/amd64
-          push: true
-          tags: ${{ env.IMAGE }}
-          provenance: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          context: server # папка, з якої будувати (там Dockerfile)
+          target: prod # стадія Dockerfile "prod" (без dev-залежностей)
+          platforms: linux/amd64 # архітектура, на якій працює Container Apps
+          push: true # одразу запушити в ACR
+          tags: ${{ env.IMAGE }} # тег = SHA коміту, ніколи не latest
+          provenance: false # не додавати attestation-маніфест (у ACR видно один чистий образ)
+          cache-from: type=gha # брати шари з кешу GitHub Actions
+          cache-to: type=gha,mode=max # зберегти всі шари в кеш для наступних збірок
 
-      # Before the new code gets traffic. The old revision keeps serving while
-      # this runs, so migrations must stay compatible with the code before them.
+      # До того, як новий код отримає трафік. Стара revision обслуговує запити, поки
+      # це триває, тож міграції мають бути сумісні з кодом до них (expand/contract).
       - name: Run database migrations
         run: |
+          # Поставити в job новий образ (у ньому нові міграції), -o none - нічого не виводити
           az containerapp job update -g "$RESOURCE_GROUP" -n "$JOB_NAME" --image "$IMAGE" -o none
+          # Запустити job; повертає назву запуску (execution), щоб стежити саме за ним
           EXECUTION=$(az containerapp job start -g "$RESOURCE_GROUP" -n "$JOB_NAME" --query name -o tsv)
-          echo "Execution: $EXECUTION"
-          for _ in $(seq 1 60); do
+          echo "Execution: $EXECUTION" # у лог, щоб знайти логи job в Azure
+          for _ in $(seq 1 60); do # до 60 перевірок x 10 с = 10 хв
+            # Статус запуску: Running / Succeeded / Failed / ...
             STATUS=$(az containerapp job execution show -g "$RESOURCE_GROUP" -n "$JOB_NAME" \
               --job-execution-name "$EXECUTION" --query properties.status -o tsv)
-            echo "Migrations: $STATUS"
-            case "$STATUS" in
-              Succeeded) exit 0 ;;
-              Failed|Stopped|Degraded)
-                echo "::error::Migrations $STATUS. The app was not updated; the previous revision keeps serving. Logs: job $JOB_NAME, execution $EXECUTION."
-                exit 1 ;;
+            echo "Migrations: $STATUS" # поточний статус у лог
+            case "$STATUS" in # розібрати статус
+              Succeeded) exit 0 ;; # міграції пройшли: крок зелений, йдемо далі
+              Failed|Stopped|Degraded) # міграції впали
+                echo "::error::Migrations $STATUS. The app was not updated; the previous revision keeps serving. Logs: job $JOB_NAME, execution $EXECUTION." # червона анотація в GitHub
+                exit 1 ;; # крок червоний: деплой зупиняється, застосунок не чіпаємо
             esac
-            sleep 10
+            sleep 10 # ще виконується: почекати 10 с
           done
-          echo "::error::Migrations did not finish in 10 minutes."
-          exit 1
+          echo "::error::Migrations did not finish in 10 minutes." # вийшов час
+          exit 1 # теж провал
 
-      - name: Deploy the new revision
+      - name: Deploy the new revision # оновити застосунок
         run: |
+          # Поставити новий образ: Azure створює нову revision; беремо її назву
           REVISION=$(az containerapp update -g "$RESOURCE_GROUP" -n "$APP_NAME" --image "$IMAGE" \
             --query properties.latestRevisionName -o tsv)
-          echo "REVISION=$REVISION" >> "$GITHUB_ENV"
-          echo "New revision: $REVISION"
+          echo "REVISION=$REVISION" >> "$GITHUB_ENV" # передати наступним крокам (і умові відкату)
+          echo "New revision: $REVISION" # у лог
 
-      # Single revision mode: the previous revision serves until this one passes
-      # its readiness probe.
+      # Режим Single revision: попередня revision обслуговує трафік, поки ця не
+      # пройде readiness probe.
       - name: Wait for the new revision
         run: |
-          for _ in $(seq 1 30); do
+          for _ in $(seq 1 30); do # до 30 перевірок x 10 с = 5 хв
+            # Стан revision: Healthy / Unhealthy / None
             HEALTH=$(az containerapp revision show -g "$RESOURCE_GROUP" -n "$APP_NAME" \
               --revision "$REVISION" --query properties.healthState -o tsv)
-            echo "$REVISION: $HEALTH"
-            [ "$HEALTH" = "Healthy" ] && exit 0
-            sleep 10
+            echo "$REVISION: $HEALTH" # у лог
+            [ "$HEALTH" = "Healthy" ] && exit 0 # пройшла probes: крок зелений
+            sleep 10 # ще ні: почекати
           done
-          echo "::error::$REVISION was not healthy after 5 minutes."
-          exit 1
+          echo "::error::$REVISION was not healthy after 5 minutes." # не дочекались
+          exit 1 # провал -> спрацює відкат
 
-      - name: Smoke test
+      - name: Smoke test # перевірити застосунок ззовні, як користувач
         run: |
+          # Публічна адреса застосунку
           FQDN=$(az containerapp show -g "$RESOURCE_GROUP" -n "$APP_NAME" \
             --query properties.configuration.ingress.fqdn -o tsv)
-          # Up to ~40 s on a cold start with minReplicas 0.
+          # Холодний старт з minReplicas 0 до ~40 с, тому таймаут 60 с і 5 повторів через 10 с;
+          # --fail робить HTTP 4xx/5xx помилкою, тобто 503 від /ready валить крок
           curl --fail --silent --show-error --max-time 60 \
             --retry 5 --retry-delay 10 --retry-all-errors \
             "https://$FQDN/api/health/ready"
-          echo
+          echo # перенос рядка після JSON-відповіді
+          # Яка revision реально приймає трафік
           READY=$(az containerapp show -g "$RESOURCE_GROUP" -n "$APP_NAME" \
             --query properties.latestReadyRevisionName -o tsv)
-          if [ "$READY" != "$REVISION" ]; then
-            echo "::error::Traffic is on $READY, expected $REVISION."
-            exit 1
+          if [ "$READY" != "$REVISION" ]; then # трафік не на новій revision?
+            echo "::error::Traffic is on $READY, expected $REVISION." # анотація
+            exit 1 # провал -> відкат
           fi
-          echo "Live: $REVISION ($IMAGE)"
+          echo "Live: $REVISION ($IMAGE)" # успіх: що саме зараз працює
 
-      # Without this the app template would keep pointing at the failed image,
-      # and the next change to the app would bring it back.
+      # Без цього шаблон застосунку й далі вказував би на зламаний образ,
+      # і наступна будь-яка зміна застосунку знову його підняла б.
       - name: Roll back to the previous image
-        if: failure() && env.REVISION != ''
+        if: failure() && env.REVISION != '' # лише якщо щось упало ПІСЛЯ оновлення застосунку
         run: |
-          echo "::warning::Rolling back to $PREVIOUS_IMAGE"
+          echo "::warning::Rolling back to $PREVIOUS_IMAGE" # жовта анотація в GitHub
+          # Повернути образ, що працював до деплою (нова revision зі старим образом)
           az containerapp update -g "$RESOURCE_GROUP" -n "$APP_NAME" --image "$PREVIOUS_IMAGE" \
             --query properties.latestRevisionName -o tsv

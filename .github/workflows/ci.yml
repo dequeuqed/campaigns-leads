@@ -1,69 +1,71 @@
-name: CI
+name: CI # назва workflow у вкладці Actions
 
-on:
-  pull_request:
-  # A push to dev runs CI through deploy.yml, which deploys only if these jobs
-  # pass. No push trigger here, so CI does not run twice on every merge.
-  workflow_call:
+on: # коли запускати
+  pull_request: # на кожен PR (відкриття, новий push у гілку PR)
+  # push у dev запускає CI через deploy.yml, а той деплоїть лише якщо ці job
+  # пройшли. Окремого push-тригера тут немає, щоб CI не йшов двічі на кожен merge.
+  workflow_call: # дозволяє іншому workflow (deploy.yml) викликати цей як job
 
-concurrency:
-  # In a called workflow github.workflow is the caller's name ("Deploy"), so a
-  # deploy's CI never cancels, or gets cancelled by, a standalone CI run.
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+concurrency: # не ганяти дві копії CI для однієї гілки одночасно
+  # У викликаному workflow github.workflow = ім'я того, хто викликав ("Deploy"),
+  # тож CI з деплою ніколи не скасовує окремий CI і навпаки.
+  group: ci-${{ github.workflow }}-${{ github.ref }} # "черга": workflow + гілка/PR
+  cancel-in-progress: true # новий push у PR скасовує застарілий запуск
 
-permissions:
-  contents: read
+permissions: # права токена GITHUB_TOKEN для всіх job
+  contents: read # лише читати код, нічого не писати в репо
 
-jobs:
-  server:
-    name: Server (lint, format, test, build)
-    runs-on: ubuntu-latest
-    defaults:
+jobs: # job виконуються паралельно, кожна на своїй чистій віртуалці
+  server: # id job (на нього можна посилатися через needs)
+    name: Server (lint, format, test, build) # назва в інтерфейсі
+    runs-on: ubuntu-latest # тип віртуалки GitHub
+    defaults: # налаштування за замовчуванням для кроків цієї job
       run:
-        working-directory: server
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: app_user
-          POSTGRES_PASSWORD: app_password
-          POSTGRES_DB: app_test
-        ports:
-          - 5432:5432
+        working-directory: server # кожен run виконується в папці server/
+    services: # сервісні контейнери, що живуть поки йде job
+      postgres: # ім'я сервісу
+        image: postgres:17 # та сама версія, що в docker compose
+        env: # змінні для контейнера Postgres
+          POSTGRES_USER: app_user # користувач тестової бази
+          POSTGRES_PASSWORD: app_password # пароль (лише одноразовий тестовий контейнер, не секрет)
+          POSTGRES_DB: app_test # база, яку створить контейнер
+        ports: # прокинути порт на віртуалку
+          - 5432:5432 # localhost:5432 -> контейнер:5432
+        # Опції docker run: health check, щоб кроки чекали, поки база готова
+        # (pg_isready кожні 5 с, таймаут 3 с, до 10 спроб).
         options: >-
           --health-cmd "pg_isready -U app_user -d app_test"
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
-    env:
-      DATABASE_URL: postgresql://app_user:app_password@localhost:5432/app_test
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: server/package-lock.json
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run format:check
-      - run: npm test
-      - run: npm run test:e2e
+    env: # змінні для всіх кроків job
+      DATABASE_URL: postgresql://app_user:app_password@localhost:5432/app_test # куди підключаються e2e-тести
+    steps: # кроки виконуються по черзі; перший провал зупиняє job
+      - uses: actions/checkout@v4 # клонувати репо на віртуалку
+      - uses: actions/setup-node@v4 # поставити Node.js
+        with: # параметри action
+          node-version: 22 # та сама мажорна версія, що в Dockerfile (node:22-alpine)
+          cache: npm # кешувати ~/.npm між запусками
+          cache-dependency-path: server/package-lock.json # ключ кешу: зміниться lock-файл -> новий кеш
+      - run: npm ci # точне встановлення залежностей з package-lock.json
+      - run: npm run lint # oxlint: помилки й підозрілий код
+      - run: npm run format:check # Prettier: чи відформатований код (нічого не змінює)
+      - run: npm test # unit-тести Vitest
+      - run: npm run test:e2e # спершу pretest:e2e (build + міграції в app_test), потім e2e-тести
 
-  client:
-    name: Client (lint, build)
-    runs-on: ubuntu-latest
+  client: # друга job, йде паралельно з server
+    name: Client (lint, build) # назва в інтерфейсі
+    runs-on: ubuntu-latest # своя чиста віртуалка
     defaults:
       run:
-        working-directory: client
+        working-directory: client # кожен run у папці client/
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v4 # клонувати репо
+      - uses: actions/setup-node@v4 # поставити Node.js
         with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: client/package-lock.json
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run build
+          node-version: 22 # версія Node
+          cache: npm # кеш npm
+          cache-dependency-path: client/package-lock.json # ключ кешу з lock-файлу клієнта
+      - run: npm ci # встановити залежності
+      - run: npm run lint # ESLint
+      - run: npm run build # tsc (перевірка типів) + vite build
