@@ -1,0 +1,14 @@
+// Server errors (5xx) in the last hour, newest first, with the exception behind each.
+// Same filter as the alert-api-5xx-dev rule. correlationId is the x-correlation-id
+// response header and the correlationId field in the logs.
+requests
+| where timestamp > ago(1h)
+| where toint(resultCode) >= 500
+| join kind=leftouter (
+    exceptions
+    | where timestamp > ago(1h)
+    | summarize arg_max(timestamp, type, outerMessage) by operation_Id
+    | project operation_Id, exceptionType = type, exceptionMessage = outerMessage
+  ) on operation_Id
+| project timestamp, name, resultCode, duration, correlationId = operation_Id, exceptionType, exceptionMessage
+| order by timestamp desc
